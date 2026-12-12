@@ -189,8 +189,8 @@ It has no WinForms code and no `Add-Type -AssemblyName System.Windows.Forms`.
 
 | Platform | Primary Target | Fallback Strategy | Key Fields |
 |---|---|---|---|
-| **Instagram** | Embedded Relay JSON (`video_versions`, depth <= 32) | OpenGraph / DOM `<video>` | `video_versions`, `carousel_media`, largest `image_versions2` candidate |
-| **Threads** | SSR JSON / shortcode DOM | OpenGraph / DOM `<video>` | `video_versions`, `carousel_media`; nodes scoped to the URL's post id |
+| **Instagram** | Embedded Relay JSON (`video_versions`, depth <= 32) | DOM `<video>` outside single-post pages | `video_versions`, `carousel_media`, largest `image_versions2` candidate |
+| **Threads** | SSR JSON, node scoped to the URL's shortcode | DOM `<video>` outside single-post pages; DASH `<BaseURL>` when `video_versions` is absent | `video_versions`, `video_dash_manifest`, `carousel_media`, `media_type` |
 | **X (Twitter)** | `video_info.variants` / `extended_entities.media` | `twitter:player:stream` | Highest-bitrate MP4; every photo in multi-photo posts |
 | **TikTok** | `bitrateInfo` (highest bitrate) → `downloadAddr` / `playAddr` | DOM `<video src>` / loaded MP4 resources | `downloadAddr`, `playAddr`, `PlayAddr.UrlList`, `imagePost.images` |
 | **Facebook** | Relay JSON / Video Model | DOM / OpenGraph | `playable_url_quality_hd`, `browser_native_hd_url`, `hd_src` |
@@ -198,6 +198,18 @@ It has no WinForms code and no `Add-Type -AssemblyName System.Windows.Forms`.
 The scanner ignores hydration nodes whose `code`, `shortcode`, `rest_id`, or
 `aweme_id` does not match the post in the address bar. This prevents
 recommended/related posts embedded in the same page from being downloaded.
+
+**Threads/Instagram single posts are target-only.** The extractor collects
+every hydration copy of the node whose shortcode matches the requested URL,
+parses the richest copy, and disables the generic OG/DOM/resource fallbacks for
+that page. A redirect to `/` or `?error=invalid_post` therefore produces no
+media instead of saving an avatar or static UI image. `media_type: 2` nodes
+must yield a video; their `image_versions2` cover frame is never treated as a
+photo. The requested URL is injected as `__REELSDL_TARGET_URL__` so post
+identity survives redirects. When a Threads video node has no
+`video_versions`, the highest-bandwidth `<BaseURL>` from
+`video_dash_manifest` is used; that representation can be video-only because
+Threads keeps the audio track in a separate DASH adaptation set.
 
 **Facebook is exempt from the id filter.** Facebook video object ids are not
 guaranteed to equal the reel/post id; applying the filter there could hide the

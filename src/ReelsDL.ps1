@@ -832,10 +832,18 @@ function Invoke-Js {
 # ==============================================================================
 $script:ExtractJs = @'
 (async function () {
+  var requestedUrl = (typeof __REELSDL_TARGET_URL__ === 'string') ? __REELSDL_TARGET_URL__ : location.href;
   var href = location.href;
   var path = location.pathname;
+  var requestedPath = path;
+  try { requestedPath = new URL(requestedUrl, href).pathname || path; } catch (e) { }
   var host = (location.hostname || '').toLowerCase();
+  var requestedHost = host;
+  try { requestedHost = (new URL(requestedUrl, href).hostname || host).toLowerCase(); } catch (e) { }
   var isFacebook = /(^|\.)facebook\.com$/i.test(host) || /(^|\.)fb\.watch$/i.test(host);
+  var isThreads = /(^|\.)threads\.(com|net)$/i.test(requestedHost) || /(^|\.)threads\.(com|net)$/i.test(host);
+  var isInstagram = /(^|\.)instagram\.com$/i.test(requestedHost) || /(^|\.)instagram\.com$/i.test(host);
+  var isMeta = isThreads || isInstagram;
 
   function snapshot() {
     var b = document.body;
@@ -854,13 +862,22 @@ $script:ExtractJs = @'
   // Shortcode / status id from the URL. Used to ignore recommended posts
   // that are also present in the page hydration JSON.
   var code = 'video';
-  var mCode = path.match(/\/(?:post|p|reel|tv|status|video)\/([A-Za-z0-9_-]+)/);
-  if (mCode) { code = mCode[1]; }
+  var isPostPage = false;
+  var mCode = requestedPath.match(/\/(?:post|p|reel|tv|status|video|thread)\/([A-Za-z0-9_-]+)/);
+  var mThreadsShort = isThreads ? requestedPath.match(/^\/t\/([A-Za-z0-9_-]+)/) : null;
+  var mFinalMetaCode = isMeta ? path.match(/\/(?:post|p|reel|tv|thread)\/([A-Za-z0-9_-]+)/) : null;
+  var mShare = isMeta ? requestedPath.match(/^\/share\/([A-Za-z0-9_-]+)/) : null;
+  if (mCode) { code = mCode[1]; isPostPage = true; }
+  else if (mThreadsShort) { code = mThreadsShort[1]; isPostPage = true; }
+  else if (mFinalMetaCode) { code = mFinalMetaCode[1]; isPostPage = true; }
+  else if (mShare) { code = mShare[1]; isPostPage = true; }
   else {
     var parts = path.split('/').filter(Boolean);
     if (parts.length) code = parts[parts.length - 1];
   }
   var target = code;
+  var isMetaPostPage = isMeta && isPostPage;
+  var targetNodes = [];
 
   function addItem(type, url, source) {
     url = cleanUrl(url);
@@ -905,6 +922,41 @@ $script:ExtractJs = @'
       if ((v.bitrate || 0) >= maxBr) { maxBr = v.bitrate || 0; best = v.url; }
     }
     return best;
+  }
+
+  // Some Threads video posts expose only a DASH manifest at first. Its
+  // <BaseURL> values are still direct progressive MP4s, so use the highest
+  // bandwidth video representation instead of falling back to the cover image.
+  function bestDashVideo(manifest) {
+    if (!manifest || typeof manifest !== 'string') return '';
+    var best = '', bestBr = -1;
+    var reps = manifest.match(/<Representation\b[\s\S]*?<\/Representation>/gi) || [];
+    for (var i = 0; i < reps.length; i++) {
+      var rep = reps[i];
+      if (!/mimeType="video\/mp4"/i.test(rep)) continue;
+      var bm = rep.match(/\bbandwidth="(\d+)"/i);
+      var br = bm ? parseInt(bm[1], 10) : 0;
+      var um = rep.match(/<BaseURL>([\s\S]*?)<\/BaseURL>/i);
+      if (!um) continue;
+      var u = cleanUrl(um[1].replace(/^\s+|\s+$/g, ''));
+      if (u && br >= bestBr) { bestBr = br; best = u; }
+    }
+    return best;
+  }
+
+  // When the same post appears more than once in the hydration payloads,
+  // prefer the copy that actually carries playable media.
+  function targetScore(node) {
+    var score = 0;
+    if (node.video_versions && node.video_versions.length) score += 1000;
+    if (node.video_dash_manifest) score += 100;
+    if (node.media_type === 2) score += 200;
+    // A carousel parent outranks its slides even if a slide repeats the
+    // post code: parsing the parent preserves every carousel item.
+    if (node.carousel_media && node.carousel_media.length) score += 5000;
+    if (node.media_type === 1) score += 10;
+    if (node.image_versions2 && node.image_versions2.candidates) score += 5;
+    return score;
   }
 
   // The post id carried by a media node, used to ignore related posts that
@@ -1006,6 +1058,9 @@ $script:ExtractJs = @'
         if (px > maxPx) { maxPx = px; bestV = cand.url; }
       }
       if (bestV) { addItem('video', bestV); found = true; }
+    } else if (node.video_dash_manifest) {
+      var dashUrl = bestDashVideo(node.video_dash_manifest);
+      if (dashUrl) { addItem('video', dashUrl); found = true; }
     } else if (node.video_url) {
       addItem('video', node.video_url);
       found = true;
@@ -1013,6 +1068,10 @@ $script:ExtractJs = @'
 
     // (G) Images: pick the largest candidate, never just the first one.
     if (!found) {
+      // Threads/Instagram attach a cover frame (image_versions2) to video
+      // nodes. Returning that as a "photo" is how an avatar/thumbnail can
+      // masquerade as the post; a video node must yield a video.
+      if (isMeta && node.media_type === 2) return false;
       var bestImg = pickLargest(node.image_versions2 && node.image_versions2.candidates);
       if (!bestImg && node.image_versions && node.image_versions.candidates) {
         bestImg = pickLargest(node.image_versions.candidates);
@@ -1026,8 +1085,9 @@ $script:ExtractJs = @'
 
   function isMediaNode(node) {
     return !!(node && typeof node === 'object' && (
-      node.video_versions || node.video_url || node.carousel_media ||
-      node.video_info || node.playable_url || node.playable_url_quality_hd ||
+      node.video_versions || node.video_url || node.video_dash_manifest ||
+      node.carousel_media || node.video_info ||
+      node.playable_url || node.playable_url_quality_hd ||
       node.browser_native_hd_url || node.browser_native_sd_url ||
       node.downloadAddr || node.playAddr || node.imagePost ||
       node.image_versions2 || node.image_versions ||
@@ -1046,14 +1106,23 @@ $script:ExtractJs = @'
     }
 
     if (isMediaNode(obj)) {
-      // Facebook video ids are not guaranteed to equal the reel id, so the
-      // id filter would hide the actual video. Other platforms use stable
-      // post ids and benefit from filtering recommended posts.
-      if (!isFacebook) {
-        var id = nodeMediaId(obj);
-        if (id && target && id !== target) return;
+      if (isMetaPostPage) {
+        // Only the node whose shortcode equals the requested post may
+        // contribute media. Related-post carousels and profile headers in
+        // the same hydration payload are ignored.
+        if (nodeMediaId(obj) === target && targetNodes.indexOf(obj) < 0) {
+          targetNodes.push(obj);
+        }
+      } else {
+        // Facebook video ids are not guaranteed to equal the reel id, so the
+        // id filter would hide the actual video. Other platforms use stable
+        // post ids and benefit from filtering recommended posts.
+        if (!isFacebook) {
+          var id = nodeMediaId(obj);
+          if (id && target && id !== target) return;
+        }
+        parseMediaNode(obj);
       }
-      parseMediaNode(obj);
     }
 
     for (var k in obj) {
@@ -1078,8 +1147,25 @@ $script:ExtractJs = @'
     }
   }
 
+  // For a single Threads/Instagram post, parse the matching node after the
+  // scan so a later, richer copy of the same post wins over an early stub.
+  if (isMetaPostPage && targetNodes.length) {
+    targetNodes.sort(function (a, b) { return targetScore(b) - targetScore(a); });
+    var targetNode = targetNodes[0];
+    parseMediaNode(targetNode);
+    // A video node must never degrade into a cover frame/avatar download.
+    if (targetNode.media_type === 2) {
+      items = items.filter(function (it) { return it.type === 'video'; });
+    }
+  }
+
+  // Generic fallbacks are unsafe for a single Meta post: the page may have
+  // redirected to a feed or login screen, and its OG image/DOM videos belong
+  // to other content (often the author avatar).
+  var allowFallback = !isMetaPostPage;
+
   // --- 2. OpenGraph / Twitter Stream Meta Tag Fallback ---
-  if (!items.length) {
+  if (allowFallback && !items.length) {
     var metaSelectors = [
       'meta[property="og:video"]',
       'meta[property="og:video:url"]',
@@ -1101,10 +1187,10 @@ $script:ExtractJs = @'
       if (u && !u.startsWith('blob:')) addItem('video', u, 'dom');
     }
   }
-  if (!items.length) checkDomVideo();
+  if (allowFallback && !items.length) checkDomVideo();
 
   // --- 4. MP4 resource fallback (player fetched a stream not present in JSON) ---
-  if (!items.length && window.performance && performance.getEntriesByType) {
+  if (allowFallback && !items.length && window.performance && performance.getEntriesByType) {
     var entries = performance.getEntriesByType('resource');
     for (var r = 0; r < entries.length; r++) {
       var ru = entries[r].name || '';
@@ -1116,15 +1202,19 @@ $script:ExtractJs = @'
   }
 
   // --- 5. OpenGraph Image Fallback (strictly for photo posts, NEVER for video/reel URLs) ---
-  var isVideoUrl = /(?:reel|video|watch|tv)/i.test(path);
+  var isVideoUrl = /(?:^|\/)(?:reel|video|watch|tv)(?:\/|$)/i.test(requestedPath);
   function plausibleImage(u) {
     if (!u) return false;
     if (u.indexOf('data:') === 0 || u.indexOf('blob:') === 0) return false;
     if (/\.svg(\?|$)/i.test(u)) return false;
     if (/(favicon|sprite|logo|placeholder|profile_pic|default_profile|anonymous_user)/i.test(u)) return false;
+    // Static UI assets (Threads/Instagram serve the logged-out avatar from
+    // static.cdninstagram.com/rsrc.php) are never post media.
+    if (/\/\/(?:[^\/]+\.)?static\.(?:cdninstagram|xx\.fbcdn)\.net\//i.test(u)) return false;
+    if (/\/rsrc\.php\//i.test(u)) return false;
     return true;
   }
-  if (!items.length && !isVideoUrl) {
+  if (allowFallback && !items.length && !isVideoUrl && !isMeta) {
     var metaImg = document.querySelector('meta[property="og:image"]');
     if (metaImg && plausibleImage(metaImg.content)) addItem('image', metaImg.content, 'og');
   }
@@ -1137,7 +1227,9 @@ $script:ExtractJs = @'
   // --- 6. Author Extraction ---
   var author = 'user';
 
-  var mAuth = path.match(/\/@([A-Za-z0-9_.]+)/) || path.match(/\/([A-Za-z0-9_.]+)\/status\//);
+  var mAuth = path.match(/\/@([A-Za-z0-9_.]+)/) ||
+              requestedPath.match(/\/@([A-Za-z0-9_.]+)/) ||
+              requestedPath.match(/\/([A-Za-z0-9_.]+)\/status\//);
   if (mAuth) { author = mAuth[1]; }
   else {
     var tMatch = document.title.match(/@([A-Za-z0-9_.]+)/) || document.title.match(/^([A-Za-z0-9_.]+) on /);
@@ -1324,10 +1416,16 @@ window.chrome = { runtime: {} };
         $data = $null
         $items = @()
 
+        # The page may redirect (e.g. Threads' ?error=invalid_post), so give
+        # the extractor the URL that was actually requested instead of
+        # trusting only location.href.
+        $extractExpr = $script:ExtractJs.Replace('__REELSDL_TARGET_URL__',
+            (ConvertTo-Json -InputObject $TargetUrl -Compress))
+
         # Hydration is asynchronous: retry extraction briefly and nudge lazy
         # players by scrolling before declaring the post empty.
         for ($attempt = 1; $attempt -le 6; $attempt++) {
-            try { $data = Invoke-Js -Ws $ws -Expression $script:ExtractJs } catch { $data = $null }
+            try { $data = Invoke-Js -Ws $ws -Expression $extractExpr } catch { $data = $null }
             if ($data -and $data.items) { $items = @($data.items) }
             if ($items.Count -gt 0) { break }
             if ($attempt -lt 6) {
@@ -1450,6 +1548,10 @@ function Invoke-SelfTest {
     Assert-True (-not (Test-UrlHost 'https://evilinstagram.com/x' 'instagram.com')) 'host suffix safety'
     Assert-True (-not (Test-UrlHost 'https://instagram.com.evil.com/x' 'instagram.com')) 'host dot safety'
     Assert-True ((Get-UrlPlatform 'https://vt.tiktok.com/abc') -eq 'TikTok') 'tiktok short link'
+
+    # The extractor must keep the requested URL available so a Threads
+    # redirect to ?error=invalid_post cannot fall back to the OG avatar.
+    Assert-True ($script:ExtractJs.Contains('__REELSDL_TARGET_URL__')) 'extract target url placeholder'
 
     Assert-True (Test-CookieToken 'xx sessionid yy' 'sessionid') 'cookie token'
     Assert-True (-not (Test-CookieToken 'sessionid_extra' 'sessionid')) 'cookie token boundary'
