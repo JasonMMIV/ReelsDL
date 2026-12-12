@@ -120,6 +120,9 @@ ReelsDL\
   shows a message instead of activating the existing window (known limitation).
 * The activity card exposes **Cancel** while a job is running. Cancel kills the
   engine process tree; Chrome is a child of the engine, so it is cleaned up too.
+* The version comes from `AppInfo.Version` (`shared\Fluent.cs`) and is shown in
+  the window title and next to the header title, so a release only needs one
+  version bump.
 * Every CLI argument is quoted with `ProcessUtil.QuoteArg` (Windows
   `CommandLineToArgvW` rules).
 

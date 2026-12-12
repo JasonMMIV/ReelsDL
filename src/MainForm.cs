@@ -91,7 +91,7 @@ namespace ReelsDL
             // Keep the window inside the work area on small / high-DPI screens.
             Theme.ClampScale(860f, 640f);
 
-            Text = AppInfo.Name + " - " + AppInfo.Tagline;
+            Text = AppInfo.Name + " " + AppInfo.Version + " - " + AppInfo.Tagline;
             Size = new Size(Theme.S(860), Theme.S(640));
             MinimumSize = new Size(Theme.S(740), Theme.S(520));
             StartPosition = FormStartPosition.CenterScreen;
@@ -165,6 +165,15 @@ namespace ReelsDL
                 Location = new Point(Theme.S(70), Theme.S(14))
             };
             pnlHeader.Controls.Add(lblTitle);
+
+            FluentLabel lblVersion = new FluentLabel
+            {
+                Text = "v" + AppInfo.Version,
+                Font = Theme.Font(9.5f),
+                Secondary = true,
+                Location = new Point(Theme.S(70) + lblTitle.PreferredSize.Width + Theme.S(8), Theme.S(21))
+            };
+            pnlHeader.Controls.Add(lblVersion);
 
             FluentLabel lblSub = new FluentLabel
             {

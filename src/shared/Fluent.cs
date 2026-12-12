@@ -20,7 +20,7 @@ namespace ReelsDL.UI
     public static class AppInfo
     {
         public const string Name = "ReelsDL";
-        public const string Version = "2.2.0";
+        public const string Version = "2.2.1";
         public const string Tagline = "Download videos and photos from Threads, Instagram, X, TikTok and Facebook";
     }
 
