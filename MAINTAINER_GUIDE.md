@@ -212,7 +212,9 @@ photo. The requested URL is injected as `__REELSDL_TARGET_URL__` so post
 identity survives redirects. When a Threads video node has no
 `video_versions`, the highest-bandwidth `<BaseURL>` from
 `video_dash_manifest` is used; that representation can be video-only because
-Threads keeps the audio track in a separate DASH adaptation set.
+Threads keeps the audio track in a separate DASH adaptation set. Threads text
+posts that attach inline media (`text_post_app_info.linked_inline_media`) are
+followed, so a shared reel attached to a text post resolves to the reel.
 
 **Facebook is exempt from the id filter.** Facebook video object ids are not
 guaranteed to equal the reel/post id; applying the filter there could hide the

@@ -6,7 +6,7 @@ Powered by browser-native automation (Chrome DevTools Protocol), **ReelsDL reuse
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%2F11-blue)](#installation)
-[![Version: 2.2.1](https://img.shields.io/badge/version-2.2.1-green)](https://github.com/JasonMMIV/ReelsDL/releases)
+[![Version: 2.2.2](https://img.shields.io/badge/version-2.2.2-green)](https://github.com/JasonMMIV/ReelsDL/releases)
 
 ---
 

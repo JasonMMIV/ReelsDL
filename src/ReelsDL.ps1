@@ -974,6 +974,13 @@ $script:ExtractJs = @'
     if (!node || typeof node !== 'object') return false;
     var found = false;
 
+    // (0) Threads text posts may attach inline media (for example a shared
+    // reel). The attachment is part of the requested post, so follow it even
+    // on target-only pages where related feed posts are ignored.
+    if (node.text_post_app_info && node.text_post_app_info.linked_inline_media) {
+      if (parseMediaNode(node.text_post_app_info.linked_inline_media)) found = true;
+    }
+
     // (A) Meta carousels (Instagram / Threads)
     var carousel = node.carousel_media ||
       (node.edge_sidecar_to_children && node.edge_sidecar_to_children.edges);
@@ -1552,6 +1559,7 @@ function Invoke-SelfTest {
     # The extractor must keep the requested URL available so a Threads
     # redirect to ?error=invalid_post cannot fall back to the OG avatar.
     Assert-True ($script:ExtractJs.Contains('__REELSDL_TARGET_URL__')) 'extract target url placeholder'
+    Assert-True ($script:ExtractJs.Contains('linked_inline_media')) 'extract threads inline media'
 
     Assert-True (Test-CookieToken 'xx sessionid yy' 'sessionid') 'cookie token'
     Assert-True (-not (Test-CookieToken 'sessionid_extra' 'sessionid')) 'cookie token boundary'
